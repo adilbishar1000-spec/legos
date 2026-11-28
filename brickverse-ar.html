@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BrickVerse AR</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap">
+<style>
+:root{--red:#C91A09;--yellow:#F2CD37;--blue:#0055BF;--green:#237841;--ink:#1B2A34;--glass:rgba(27,42,52,.78);color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:#fff;font-family:'Lilita One','Trebuchet MS',system-ui,sans-serif;touch-action:none;user-select:none}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+canvas{position:fixed;inset:0;display:block}
+#ui{position:fixed;inset:0;pointer-events:none;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}
+#ui>*{pointer-events:auto}
+button{font:inherit;color:inherit;border:0;cursor:pointer}
+#home{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:var(--yellow);color:var(--ink)}
+.studs{display:flex;gap:10px}.studs i{width:34px;height:34px;border-radius:50%;background:var(--red);box-shadow:inset 0 -5px 0 rgba(0,0,0,.2)}
+.studs i:nth-child(2){background:var(--blue)}.studs i:nth-child(3){background:var(--green)}.studs i:nth-child(4){background:var(--ink)}
+h1{margin:0;font-size:clamp(44px,13vw,84px);line-height:.95;letter-spacing:.02em}
+#home p{margin:0;max-width:30ch;font-size:19px;line-height:1.35}
+.big{width:min(320px,100%);padding:16px 20px;border-radius:12px;font-size:22px;background:var(--red);color:#fff;box-shadow:0 6px 0 #7d0f04}
+.big.alt{background:var(--blue);box-shadow:0 6px 0 #00306b}
+.big:active{transform:translateY(4px);box-shadow:0 2px 0 rgba(0,0,0,.4)}
+.big[disabled]{opacity:.45}
+#hud{display:none}
+#top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:space-between;align-items:center;pointer-events:none}
+.chip{background:var(--glass);padding:8px 14px;border-radius:999px;font-size:16px;pointer-events:auto}
+#tray{position:absolute;left:10px;right:10px;bottom:10px;background:var(--glass);border-radius:18px;padding:10px;display:flex;flex-direction:column;gap:8px}
+.row{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.sw{width:34px;height:34px;border-radius:8px;border:3px solid transparent}
+.sw.on,.sz.on{border-color:#fff;transform:scale(1.12)}
+.sz,.act{min-width:48px;height:38px;padding:0 10px;border-radius:8px;background:#fff;color:var(--ink);font-size:17px;border:3px solid transparent}
+.act{background:var(--yellow)}.act.x{background:var(--red);color:#fff}
+#cross{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px;border:3px solid rgba(255,255,255,.9);border-radius:50%;pointer-events:none;display:none}
+#toast{position:absolute;left:50%;top:64px;transform:translateX(-50%);background:var(--red);padding:10px 16px;border-radius:12px;font-size:16px;max-width:88%;text-align:center;display:none}
+</style></head>
+<body>
+<video id="cam" playsinline muted></video>
+<div id="ui">
+  <div id="home">
+    <div class="studs"><i></i><i></i><i></i><i></i></div>
+    <h1>BrickVerse<br>AR</h1>
+    <p>Build LEGO bricks on your real floor or table, through your phone camera.</p>
+    <button class="big" id="bxr">Start AR</button>
+    <button class="big alt" id="bcam">Use camera mode</button>
+    <p id="note" style="font-size:15px;opacity:.8">Start AR tracks surfaces on Android Chrome. Camera mode works on iPhone and every other phone.</p>
+  </div>
+  <div id="hud">
+    <div id="top"><span class="chip">Aim at the floor, tap to place</span><span class="chip" id="count">0 bricks</span></div>
+    <div id="cross"></div><div id="toast"></div>
+    <div id="tray">
+      <div class="row" id="sizes"></div>
+      <div class="row" id="cols"></div>
+      <div class="row"><button class="act" id="rot">Rotate</button><button class="act" id="undo">Undo</button><button class="act" id="clr">Clear</button><button class="act x" id="exit">Exit</button></div>
+    </div>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const U=0.04,H=U*1.2;
+const COLORS=['#C91A09','#F2CD37','#0055BF','#237841','#FE8A18','#F2F3F2','#1B2A34'];
+const SIZES=[[1,1],[2,2],[2,4],[1,4]];
+let col=COLORS[0],si=2,rot=false,floorY=null,mode=null,target=null,ghost=null,hts=null,gotOri=false;
+const bricks=[],$=id=>document.getElementById(id);
+
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,0.01,50);
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.xr.enabled=true;
+document.body.insertBefore(renderer.domElement,$('ui'));
+scene.add(new THREE.HemisphereLight(0xffffff,0x778899,0.95));
+const sun=new THREE.DirectionalLight(0xffffff,0.8);
+sun.castShadow=true;
+Object.assign(sun.shadow.camera,{left:-1,right:1,top:1,bottom:-1});
+sun.shadow.mapSize.set(1024,1024);
+scene.add(sun,sun.target);
+const shadowPlane=new THREE.Mesh(new THREE.PlaneGeometry(3,3),new THREE.ShadowMaterial({opacity:.35}));
+shadowPlane.rotation.x=-Math.PI/2;shadowPlane.receiveShadow=true;scene.add(shadowPlane);
+const ret=new THREE.Mesh(new THREE.RingGeometry(.03,.04,32),new THREE.MeshBasicMaterial({color:0xffffff}));
+ret.rotation.x=-Math.PI/2;ret.visible=false;scene.add(ret);
+
+const studG=new THREE.CylinderGeometry(U*.3,U*.3,U*.2,18),gc={};
+const boxG=(w,d)=>gc[w+'x'+d]||(gc[w+'x'+d]=new THREE.BoxGeometry(w*U,H,d*U));
+function makeBrick(w,d,color,isGhost){
+  const g=new THREE.Group();
+  const m=new THREE.MeshStandardMaterial({color,roughness:.3,transparent:isGhost,opacity:isGhost?.6:1});
+  const b=new THREE.Mesh(boxG(w,d),m);b.castShadow=!isGhost;b.receiveShadow=true;g.add(b);
+  for(let x=0;x<w;x++)for(let z=0;z<d;z++){
+    const s=new THREE.Mesh(studG,m);s.position.set((x+.5-w/2)*U,H/2+U*.1,(z+.5-d/2)*U);s.castShadow=!isGhost;g.add(s);
+  }
+  return g;
+}
+const fp=()=>{const[a,b]=SIZES[si];return rot?[b,a]:[a,b]};
+function rebuild(){
+  if(ghost)scene.remove(ghost);
+  const[w,d]=fp();ghost=makeBrick(w,d,col,true);ghost.visible=false;scene.add(ghost);
+}
+function spot(p){
+  const[w,d]=fp();
+  const i=Math.round(p.x/U-w/2),k=Math.round(p.z/U-d/2);
+  let lv=0;
+  for(const b of bricks)if(i<b.i+b.w&&i+w>b.i&&k<b.k+b.d&&k+d>b.k)lv=Math.max(lv,b.lv+1);
+  return{i,k,w,d,lv,x:(i+w/2)*U,z:(k+d/2)*U,y:floorY+lv*H+H/2};
+}
+function place(){
+  if(!target||!ghost.visible)return;
+  const s=spot(target),m=makeBrick(s.w,s.d,col,false);
+  m.position.set(s.x,s.y,s.z);scene.add(m);
+  bricks.push({i:s.i,k:s.k,w:s.w,d:s.d,lv:s.lv,mesh:m});
+  if(navigator.vibrate)navigator.vibrate(15);
+  count();
+}
+const count=()=>{$('count').textContent=bricks.length+(bricks.length===1?' brick':' bricks')};
+function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',3500)}
+
+/* Camera mode: video background + gyroscope */
+const devQ=new THREE.Quaternion(),zee=new THREE.Vector3(0,0,1),eu=new THREE.Euler(),q0=new THREE.Quaternion(),q1=new THREE.Quaternion(-Math.sqrt(.5),0,0,Math.sqrt(.5));
+function onOri(e){
+  if(e.alpha===null)return;
+  const r=Math.PI/180,o=(screen.orientation?screen.orientation.angle:window.orientation||0)*r;
+  eu.set(e.beta*r,e.alpha*r,-e.gamma*r,'YXZ');
+  devQ.setFromEuler(eu).multiply(q1).multiply(q0.setFromAxisAngle(zee,-o));
+  if(!gotOri){camera.quaternion.copy(devQ);gotOri=true}
+}
+function camHit(){
+  const d=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
+  if(d.y>-.08)return null;
+  const t=floorY/d.y;
+  return t>8?null:d.multiplyScalar(t);
+}
+async function startCam(){
+  try{
+    if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission){
+      const r=await DeviceOrientationEvent.requestPermission();
+      if(r!=='granted')toast('Motion access denied. The view will not follow your phone.');
+    }
+  }catch(e){}
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+    const v=$('cam');v.srcObject=st;v.style.display='block';await v.play();
+  }catch(e){
+    $('note').textContent='Camera blocked. Allow camera access and open this page over HTTPS in your phone browser.';return;
+  }
+  addEventListener('deviceorientation',onOri);
+  floorY=-1.4;mode='cam';enterHud();
+}
+
+/* AR mode: WebXR hit-test (Android Chrome) */
+async function startXR(){
+  try{
+    renderer.xr.setReferenceSpaceType('local');
+    const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay'],domOverlay:{root:$('ui')}});
+    await renderer.xr.setSession(s);
+    hts=await s.requestHitTestSource({space:await s.requestReferenceSpace('viewer')});
+    s.addEventListener('select',place);
+    s.addEventListener('end',()=>{hts=null;mode=null;floorY=null;target=null;$('hud').style.display='none';$('home').style.display='flex'});
+    mode='xr';enterHud();
+    toast('Move your phone slowly to scan the floor');
+  }catch(e){$('note').textContent='AR could not start: '+e.message}
+}
+$('ui').addEventListener('beforexrselect',e=>e.preventDefault());
+
+function enterHud(){
+  $('home').style.display='none';$('hud').style.display='block';
+  $('cross').style.display=mode==='cam'?'block':'none';rebuild();
+}
+function xrFrame(frame){
+  const r=hts&&frame.getHitTestResults(hts);
+  if(r&&r.length){
+    const p=r[0].getPose(renderer.xr.getReferenceSpace()).transform.position;
+    if(floorY===null)floorY=p.y;
+    target=new THREE.Vector3(p.x,p.y,p.z);
+  }else target=null;
+}
+renderer.setAnimationLoop((t,frame)=>{
+  if(mode==='xr'&&frame)xrFrame(frame);
+  else if(mode==='cam'){camera.quaternion.slerp(devQ,.35);target=camHit()}
+  if(ghost&&target&&floorY!==null){
+    const s=spot(target);
+    ghost.visible=true;ghost.position.set(s.x,s.y,s.z);
+    ret.visible=true;ret.position.set(target.x,floorY+.003,target.z);
+    sun.position.set(s.x+1,3,s.z+1.5);sun.target.position.set(s.x,floorY,s.z);
+    shadowPlane.position.set(s.x,floorY+.002,s.z);
+  }else{if(ghost)ghost.visible=false;ret.visible=false}
+  renderer.render(scene,camera);
+});
+
+/* UI */
+SIZES.forEach(([a,b],n)=>{const e=document.createElement('button');e.className='sz'+(n===si?' on':'');e.textContent=a+'×'+b;
+  e.onclick=()=>{si=n;[...$('sizes').children].forEach((c,j)=>c.classList.toggle('on',j===n));rebuild()};$('sizes').appendChild(e)});
+COLORS.forEach(c=>{const e=document.createElement('button');e.className='sw'+(c===col?' on':'');e.style.background=c;e.setAttribute('aria-label','Colour '+c);
+  e.onclick=()=>{col=c;[...$('cols').children].forEach(x=>x.classList.toggle('on',x===e));rebuild()};$('cols').appendChild(e)});
+$('rot').onclick=()=>{rot=!rot;rebuild()};
+$('undo').onclick=()=>{const b=bricks.pop();if(b){scene.remove(b.mesh);count()}};
+$('clr').onclick=()=>{bricks.splice(0).forEach(b=>scene.remove(b.mesh));count();if(mode==='xr')floorY=null};
+$('exit').onclick=()=>{const s=renderer.xr.getSession&&renderer.xr.getSession();s?s.end():location.reload()};
+$('bcam').onclick=startCam;
+$('bxr').onclick=startXR;
+renderer.domElement.addEventListener('pointerdown',()=>{if(mode==='cam')place()});
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+(async()=>{
+  let ok=false;
+  try{ok=!!(navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar'))}catch(e){}
+  if(!ok){$('bxr').disabled=true;$('bxr').textContent='AR needs Android Chrome'}
+})();
+</script>
+</body></html>
