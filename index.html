@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>LEGO Christmas Village AR</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lilita+One&display=swap">
+<style>
+:root{--red:#C91A09;--yellow:#F2CD37;--blue:#0055BF;--green:#237841;--ink:#1B2A34;--glass:rgba(27,42,52,.78);color-scheme:dark}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);color:#fff;font-family:'Lilita One','Trebuchet MS',system-ui,sans-serif;touch-action:none;user-select:none}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+canvas{position:fixed;inset:0;display:block}
+#ui{position:fixed;inset:0;pointer-events:none;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) env(safe-area-inset-bottom,0) env(safe-area-inset-left,0)}
+button{font:inherit;color:inherit;border:0;cursor:pointer;pointer-events:auto}
+#touch{position:absolute;inset:0;pointer-events:auto}
+#home{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;text-align:center;background:var(--red);color:#fff;pointer-events:auto}
+.studs{display:flex;gap:10px}.studs i{width:34px;height:34px;border-radius:50%;background:var(--yellow);box-shadow:inset 0 -5px 0 rgba(0,0,0,.2)}
+.studs i:nth-child(2){background:#fff}.studs i:nth-child(3){background:var(--green)}.studs i:nth-child(4){background:var(--blue)}
+h1{margin:0;font-size:clamp(40px,12vw,78px);line-height:.95;letter-spacing:.02em}
+#home p{margin:0;max-width:30ch;font-size:19px;line-height:1.35}
+.big{width:min(320px,100%);padding:16px 20px;border-radius:12px;font-size:22px;background:var(--yellow);color:var(--ink);box-shadow:0 6px 0 #9c7f0a}
+.big.alt{background:#fff;box-shadow:0 6px 0 #8a8a8a}
+.big:active{transform:translateY(4px);box-shadow:0 2px 0 rgba(0,0,0,.4)}
+.big[disabled]{opacity:.5}
+#hud{display:none}
+#top{position:absolute;top:10px;left:10px;right:10px;display:flex;justify-content:center}
+.chip{background:var(--glass);padding:8px 14px;border-radius:999px;font-size:16px;text-align:center}
+#cross{position:absolute;left:50%;top:50%;width:26px;height:26px;margin:-13px;border:3px solid rgba(255,255,255,.9);border-radius:50%;pointer-events:none;display:none}
+#tray{position:absolute;left:10px;right:10px;bottom:10px;background:var(--glass);border-radius:18px;padding:10px;display:flex;gap:8px;justify-content:center;pointer-events:none}
+.act{min-width:52px;height:42px;padding:0 14px;border-radius:10px;background:var(--yellow);color:var(--ink);font-size:18px}
+.act.x{background:var(--red);color:#fff}
+</style></head>
+<body>
+<video id="cam" playsinline muted></video>
+<div id="ui">
+  <div id="touch"></div>
+  <div id="home">
+    <div class="studs"><i></i><i></i><i></i><i></i></div>
+    <h1>LEGO Christmas<br>Village AR</h1>
+    <p>Place the village on your real floor or table through your phone camera.</p>
+    <button class="big" id="bxr" disabled>Loading village…</button>
+    <button class="big alt" id="bcam" disabled>Use camera mode</button>
+    <p id="note" style="font-size:15px;opacity:.9">Start AR tracks surfaces on Android Chrome. Camera mode works on iPhone and other phones.</p>
+  </div>
+  <div id="hud">
+    <div id="top"><span class="chip" id="hint">Aim at the floor, then tap to place</span></div>
+    <div id="cross"></div>
+    <div id="tray"><button class="act" id="mv">Move</button><button class="act" id="sm">−</button><button class="act" id="bg">+</button><button class="act x" id="exit">Exit</button></div>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script>
+const MODEL='LEGO_Christmas_Village2.gltf';
+let floorY=null,mode=null,target=null,hts=null,gotOri=false,placed=false,ready=false,xrOK=false,mixer=null;
+const $=id=>document.getElementById(id),clock=new THREE.Clock();
+
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,0.01,50);
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.outputEncoding=THREE.sRGBEncoding;
+renderer.xr.enabled=true;
+document.body.insertBefore(renderer.domElement,$('ui'));
+scene.add(new THREE.HemisphereLight(0xffffff,0x8899aa,1.0));
+const sun=new THREE.DirectionalLight(0xffffff,.9);sun.position.set(1,3,1.5);scene.add(sun);
+const ret=new THREE.Mesh(new THREE.RingGeometry(.12,.15,40),new THREE.MeshBasicMaterial({color:0xffffff}));
+ret.rotation.x=-Math.PI/2;ret.visible=false;scene.add(ret);
+
+/* The village: wrapper "root" is what we move, rotate and scale */
+const root=new THREE.Group();root.visible=false;root.scale.setScalar(.3);scene.add(root);
+const dl=new THREE.DRACOLoader();
+dl.setDecoderPath('https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/libs/draco/gltf/');
+const gl=new THREE.GLTFLoader();gl.setDRACOLoader(dl);
+gl.load(MODEL,g=>{
+  const box=new THREE.Box3().setFromObject(g.scene),c=box.getCenter(new THREE.Vector3());
+  g.scene.position.set(-c.x,-box.min.y,-c.z);   // centre it, bottom on the floor
+  root.add(g.scene);
+  if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);g.animations.forEach(a=>mixer.clipAction(a).play())}
+  ready=true;refresh();
+},x=>{if(x.lengthComputable)$('bxr').textContent='Loading village… '+Math.round(x.loaded/x.total*100)+'%'},
+e=>{$('bxr').textContent='Model failed to load';$('note').textContent='Serve this folder over HTTPS (e.g. GitHub Pages) with the .gltf and .bin next to index.html.'});
+function refresh(){
+  $('bcam').disabled=!ready;
+  $('bxr').disabled=!(ready&&xrOK);
+  $('bxr').textContent=!ready?'Loading village…':xrOK?'Start AR':'AR needs Android Chrome';
+}
+
+/* Camera mode: video background + gyroscope */
+const devQ=new THREE.Quaternion(),zee=new THREE.Vector3(0,0,1),eu=new THREE.Euler(),q0=new THREE.Quaternion(),q1=new THREE.Quaternion(-Math.sqrt(.5),0,0,Math.sqrt(.5));
+function onOri(e){
+  if(e.alpha===null)return;
+  const r=Math.PI/180,o=(screen.orientation?screen.orientation.angle:window.orientation||0)*r;
+  eu.set(e.beta*r,e.alpha*r,-e.gamma*r,'YXZ');
+  devQ.setFromEuler(eu).multiply(q1).multiply(q0.setFromAxisAngle(zee,-o));
+  if(!gotOri){camera.quaternion.copy(devQ);gotOri=true}
+}
+function camHit(){
+  const d=new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion);
+  if(d.y>-.08)return null;
+  const t=floorY/d.y;
+  return t>8?null:d.multiplyScalar(t);
+}
+async function startCam(){
+  try{
+    if(window.DeviceOrientationEvent&&DeviceOrientationEvent.requestPermission){
+      if(await DeviceOrientationEvent.requestPermission()!=='granted')$('note').textContent='Motion access denied. The view will not follow your phone.';
+    }
+  }catch(e){}
+  try{
+    const st=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});
+    const v=$('cam');v.srcObject=st;v.style.display='block';await v.play();
+  }catch(e){$('note').textContent='Camera blocked. Allow camera access and open this page over HTTPS.';return}
+  addEventListener('deviceorientation',onOri);
+  floorY=-1.4;mode='cam';enterHud();
+}
+
+/* AR mode: WebXR hit-test (Android Chrome) */
+async function startXR(){
+  try{
+    renderer.xr.setReferenceSpaceType('local');
+    const s=await navigator.xr.requestSession('immersive-ar',{requiredFeatures:['hit-test'],optionalFeatures:['dom-overlay'],domOverlay:{root:$('ui')}});
+    await renderer.xr.setSession(s);
+    hts=await s.requestHitTestSource({space:await s.requestReferenceSpace('viewer')});
+    s.addEventListener('end',()=>{hts=null;mode=null;target=null;placed=false;root.visible=false;$('hud').style.display='none';$('home').style.display='flex'});
+    mode='xr';enterHud();
+    $('hint').textContent='Move your phone slowly to scan the floor';
+  }catch(e){$('note').textContent='AR could not start: '+e.message}
+}
+$('ui').addEventListener('beforexrselect',e=>e.preventDefault());
+function enterHud(){
+  placed=false;root.visible=false;
+  $('home').style.display='none';$('hud').style.display='block';
+  $('cross').style.display=mode==='cam'?'block':'none';
+  $('hint').textContent='Aim at the floor, then tap to place';
+}
+function xrFrame(frame){
+  const r=hts&&frame.getHitTestResults(hts);
+  if(r&&r.length){const p=r[0].getPose(renderer.xr.getReferenceSpace()).transform.position;target=new THREE.Vector3(p.x,p.y,p.z)}
+  else target=null;
+}
+renderer.setAnimationLoop((t,frame)=>{
+  if(mixer)mixer.update(clock.getDelta());
+  if(mode==='xr'&&frame)xrFrame(frame);
+  else if(mode==='cam'){camera.quaternion.slerp(devQ,.35);target=camHit()}
+  ret.visible=!placed&&!!target&&mode!==null;
+  if(ret.visible)ret.position.set(target.x,(mode==='cam'?floorY:target.y)+.003,target.z);
+  renderer.render(scene,camera);
+});
+
+/* Gestures: tap = place, drag = rotate, pinch = resize */
+const P=new Map();let pinch0=1,sc0=1,travel=0,t0=0;
+const dist=()=>{const [a,b]=[...P.values()];return Math.hypot(a.x-b.x,a.y-b.y)||1};
+const tc=$('touch');
+tc.addEventListener('pointerdown',e=>{
+  tc.setPointerCapture(e.pointerId);P.set(e.pointerId,{x:e.clientX,y:e.clientY});
+  if(P.size===1){travel=0;t0=performance.now()}
+  if(P.size===2){pinch0=dist();sc0=root.scale.x}
+});
+tc.addEventListener('pointermove',e=>{
+  const p=P.get(e.pointerId);if(!p||!mode)return;
+  const dx=e.clientX-p.x;travel+=Math.abs(dx)+Math.abs(e.clientY-p.y);
+  p.x=e.clientX;p.y=e.clientY;
+  if(P.size===1&&placed)root.rotation.y+=dx*.01;
+  if(P.size===2)root.scale.setScalar(Math.min(3,Math.max(.03,sc0*dist()/pinch0)));
+});
+const up=e=>{
+  if(!P.delete(e.pointerId))return;
+  if(P.size===0&&mode&&!placed&&target&&travel<12&&performance.now()-t0<500){
+    root.position.set(target.x,mode==='cam'?floorY:target.y,target.z);
+    root.visible=true;placed=true;
+    if(navigator.vibrate)navigator.vibrate(20);
+    $('hint').textContent='Drag to rotate · pinch to resize';
+  }
+};
+tc.addEventListener('pointerup',up);tc.addEventListener('pointercancel',up);
+
+$('mv').onclick=()=>{placed=false;root.visible=false;$('hint').textContent='Aim at the floor, then tap to place'};
+$('sm').onclick=()=>root.scale.multiplyScalar(.85);
+$('bg').onclick=()=>root.scale.multiplyScalar(1.18);
+$('exit').onclick=()=>{const s=renderer.xr.getSession&&renderer.xr.getSession();s?s.end():location.reload()};
+$('bcam').onclick=startCam;$('bxr').onclick=startXR;
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+(async()=>{try{xrOK=!!(navigator.xr&&await navigator.xr.isSessionSupported('immersive-ar'))}catch(e){}refresh()})();
+</script>
+</body></html>
