@@ -51,7 +51,7 @@ h1{margin:0;font-size:clamp(40px,12vw,78px);line-height:.95;letter-spacing:.02em
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <script>
-const MODEL='LEGO_Christmas_Village2.gltf';
+const MODEL='village.glb';
 let floorY=null,mode=null,target=null,hts=null,gotOri=false,placed=false,ready=false,xrOK=false,mixer=null;
 const $=id=>document.getElementById(id),clock=new THREE.Clock();
 
@@ -80,7 +80,7 @@ gl.load(MODEL,g=>{
   if(g.animations.length){mixer=new THREE.AnimationMixer(g.scene);g.animations.forEach(a=>mixer.clipAction(a).play())}
   ready=true;refresh();
 },x=>{if(x.lengthComputable)$('bxr').textContent='Loading village… '+Math.round(x.loaded/x.total*100)+'%'},
-e=>{$('bxr').textContent='Model failed to load';$('note').textContent='Serve this folder over HTTPS (e.g. GitHub Pages) with the .gltf and .bin next to index.html.'});
+e=>{$('bxr').textContent='Model failed to load';$('note').textContent='Serve this folder over HTTPS (e.g. GitHub Pages) with village.glb next to index.html.'});
 function refresh(){
   $('bcam').disabled=!ready;
   $('bxr').disabled=!(ready&&xrOK);
